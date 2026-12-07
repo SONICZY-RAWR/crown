@@ -26,10 +26,6 @@ Raw-socket features (-sS -sN -sF -sX -sA -sW -sM, -O, --traceroute) need root, o
 Everything from 0.4 still works (-sS -sN -sF -sX -sA -sU -T0..4 --no-* ...).
 `crown --help` has the full list.
 
-## how to use 
-
-   crown -h
-
 ## How the new pieces work
 
 * **-sV**: waits for a banner, else probes (TLS, HTTP, PostgreSQL, RDP), matches
