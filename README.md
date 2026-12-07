@@ -52,3 +52,17 @@ Everything from 0.4 still works (-sS -sN -sF -sX -sA -sU -T0..4 --no-* ...).
   building, CPE conversion and response parsing are unit-tested.
 * -sW / -sM rely on old TCP-stack quirks; modern Linux answers "closed" for everything.
 * The service-signature and OS tables are small and curated. Extend them (one line each).
+
+## Contributing
+
+This tool was built solo as a student project — there's still a lot of room to improve.
+
+If you're more experienced and want to help, PRs, issues, and suggestions are all welcome.
+
+Areas that still need work:
+- Service signature table (`-sV`) is still small
+- OS fingerprint table is basic compared to nmap's database
+- IPv6 not fully tested on a live network
+- Script engine can be expanded further
+
+**Fork it, improve it, open a PR.** Every contribution is appreciated.
