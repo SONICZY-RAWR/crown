@@ -5,7 +5,8 @@ Only scan hosts you own or are explicitly authorized to test (Malaysia: Computer
 
 ## Install
 
-    unzip crown.zip && cd crown
+    git clone https://github.com/SONICZY-RAWR/crown
+    cd crown
     cargo install --path .          # installs to ~/.cargo/bin/crown
     # needs a recent Rust (1.80+):  rustup update stable
 
@@ -24,6 +25,10 @@ Raw-socket features (-sS -sN -sF -sX -sA -sW -sM, -O, --traceroute) need root, o
 
 Everything from 0.4 still works (-sS -sN -sF -sX -sA -sU -T0..4 --no-* ...).
 `crown --help` has the full list.
+
+## how to use 
+
+   crown -h
 
 ## How the new pieces work
 
