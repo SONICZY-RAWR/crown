@@ -36,13 +36,6 @@
 
 </div>
 
----
-
-> [!WARNING]
-> **Authorized use only.** Only scan systems you own or have explicit written permission to test.
-> Unauthorized scanning is illegal in most jurisdictions, including Malaysia's **Computer Crimes Act 1997**.
-> The author accepts no responsibility for misuse.
-
 ## About
 
 Crown takes the workflow you normally spread over `nmap`, `gobuster`, `whatweb`, `sslscan`, `dig` and a
