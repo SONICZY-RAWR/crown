@@ -55,6 +55,7 @@ mod tls_recon;
 mod traceroute;
 mod udp_scan;
 mod webtech;
+mod worldlist; // [ADDED] daftarkan modul worldlist.rs supaya boleh dipakai dalam crate
 mod xml_out;
 
 use args::Args;
@@ -237,7 +238,8 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
     let defs = scripts::select(args);
     if !defs.is_empty() && !open_tcp.is_empty() {
         vlog(1, format!("[*] running scripts: {}", defs.iter().map(|d| d.id).collect::<Vec<_>>().join(", ")));
-        scripts::run_all(ip, &host, &mut ports, &defs, args.timeout_ms.max(500), concurrency).await;
+        // [CHANGED] hantar `args.worldlist_level` ke `scripts::run_all` supaya `http-enum` guna worldlist yang dipilih
+        scripts::run_all(ip, &host, &mut ports, &defs, args.timeout_ms.max(500), concurrency, args.worldlist_level).await;
     }
 
     // --- Stage 8: CVE lookup ---------------------------------------------------------------
@@ -357,6 +359,7 @@ fn save_outputs(args: &Args, reports: &[HostReport], start_unix: u64, elapsed: f
     }
 }
 
+
 #[tokio::main]
 async fn main() {
     let args = args::parse();
@@ -364,7 +367,26 @@ async fn main() {
     let run_start = Instant::now();
     let start_unix = unix_now();
 
-    log(format!("{}", "Crown — authorized-use recon tool. Only scan hosts you have permission to test.".red().bold()));
+    let ascii = r#"
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣟⣀⣽⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀⠀⠀⠀⠀⠀⠀⠈⣿⠁⠀⠀⠀⠀⠀⠀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⣟⣋⡇⠀⠀⠀⠀⠀⢀⠟⡄⠀⠀⠀⠀⠀⣾⣯⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⢠⠴⡄⠀⠀⠀⠀⠀⠀⠈⣿⡀⠀⠀⠀⠀⠀⡸⠀⢧⠀⠀⠀⠀⠀⢀⣏⠁⠀⠀⠀⠀⠀⠀⣠⣦⡄
+⠘⠓⠻⣤⡀⠀⠀⠀⠀⠀⡏⢣⠀⠀⠀⠀⢀⠇⠀⠸⡄⠀⠀⠀⠀⡜⢸⠀⠀⠀⠀⠀⠀⣠⡾⠟⠃
+⠀⠀⠀⢣⠙⠦⡀⠀⠀⢠⠃⠈⢇⠀⠀⠀⡞⠀⠀⠀⢣⠀⠀⠀⡼⠁⢸⡄⠀⠀⢀⡴⠊⡞⠀⠀⠀
+⠀⠀⠀⠈⡆⠀⠙⢦⠀⠸⠀⠀⠈⢆⠀⢰⠁⠀⠀⠀⠈⣇⠀⡰⠁⠀⠈⣇⠀⡰⠋⠀⢰⠀⠀⠀⠀
+⠀⠀⠀⠀⢁⠀⠀⠀⠱⡇⠀⠀⠀⠈⢦⠇⠀⠀⠀⠀⠀⠘⡶⠁⠀⠀⠀⢸⠞⠀⠀⠀⡾⠀⠀⠀⠀
+⠀⠀⠀⠀⢸⠀⠀⢀⣀⣀⣀⣤⣤⣤⣴⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⠀⠀⠀⡇⠀⠀⠀⠀
+⠀⠀⠀⠀⣼⠶⢿⣟⠛⠉⠉⢩⡟⢧⠀⠀⠀⣴⠛⣦⠀⠀⢠⠞⢫⡉⠉⠙⢛⡟⠿⠶⡷⠀⠀⠀⠀
+⠀⠀⠀⠀⠹⡄⠸⣽⣃⣀⣀⣈⣿⣯⣤⣤⣤⣬⣾⣥⣤⣤⣬⣷⣯⣀⣀⣀⣻⡼⠀⢰⠃⠀⠀⠀⠀
+⠀⠀⠀⠀⢼⠗⠛⠋⠉⠉⠉⠉⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠉⠉⠉⠉⠉⠛⠛⢻⡦⠀⠀⠀⠀
+⠀⠀⠀⠀⠈⠉⠑⠒⠒⠤⠤---C-R-O-W-N---⠤⠤⠒⠒⠒⠊⠉⠁
+"#;
+
+let repo_url = "    https://github.com/SONICZY-RAWR";
+
+    log(format!("{}\n{}\n", ascii.yellow().bold(), repo_url.white()));
 
     // Every in-flight connect() is a file descriptor: raise the limit, and clamp
     // concurrency to what we actually have so nothing fails silently.
@@ -374,6 +396,13 @@ async fn main() {
     if concurrency > cap {
         log(format!("{} concurrency lowered {} -> {} (open-files limit {}; raise it with `ulimit -n`)", "[*]".blue(), concurrency, cap, nofile));
         concurrency = cap;
+    }
+
+    // [ADDED] info ringkas kalau user pilih worldlist level (contoh: -w1 / --worldlist1)
+    if let Some(lvl) = args.worldlist_level {
+        let path = worldlist::built_in_path(lvl);
+        let count = worldlist::load(path).len();
+        log(format!("{} worldlist level {} loaded from `{}` ({} entries)", "[*]".blue(), lvl, path, count));
     }
 
     let targets = match targets::build(&args).await {

@@ -33,6 +33,7 @@ pub struct Args {
     pub tls: bool,
     pub dirs: bool,
     pub webtech: bool,
+    pub worldlist_level: Option<u8>, // [ADDED] -w1 / --worldlist1 -> Some(1), -w2 / --worldlist2 -> Some(2)
 
     // scan techniques
     pub raw_scan_type: Option<ScanType>, // -sS -sN -sF -sX -sW -sM
@@ -72,33 +73,44 @@ USAGE:
 TARGET SPECIFICATION:
   <target>                   hostname, IP, CIDR (10.10.10.0/24) or last-octet
                              range (10.10.10.1-20). Several targets allowed.
+
   -iL <file>                 read targets from a file (whitespace separated,
-                             '#' starts a comment)
+                             '#' starts a comment).
+
   --exclude <list>           comma-separated hosts/IPs/CIDRs to skip
-  --excludefile <file>       same, one per line
+  --excludefile <file>       same, one per line.
+
   -6                         use IPv6 (resolve AAAA, scan over IPv6, IPv6 raw
-                             scans, UDP, TLS, HTTP, DNS all supported)
+                             scans, UDP, TLS, HTTP, DNS all supported).
 
 PORT SPECIFICATION:
   -p, --ports <SPEC>         "22,80,443", "1-1000", "-" (all 65535), "-1024",
-                             "1024-"   (also written -p22,80 / -p-)
-  -F                         fast: top 100 ports
+                             "1024-"   (also written -p22,80 / -p-).
+
+  -F                         fast: top 100 ports.
+
   --top-ports <N>            the N most commonly open ports (uses nmap's own
                              nmap-services if nmap is installed; see ports.rs)
                              Default (none of the above): Crown's ~90-port list.
 
 SCAN TECHNIQUES (pick at most one of -sS/-sN/-sF/-sX/-sW/-sM; default is a
 TCP connect scan, nmap's -sT):
-  -sS                        SYN ("half-open") scan.            needs root
-  -sN / -sF / -sX            NULL / FIN / Xmas scans.           needs root
+  -sS                        SYN ("half-open") scan.            needs root.
+
+  -sN / -sF / -sX            NULL / FIN / Xmas scans.           needs root.
+
   -sW                        Window scan: ACK probe, RST window size tells
-                             open/closed (only works on some stacks). needs root
+                             open/closed (only works on some stacks). needs root.
+
   -sM                        Maimon scan: FIN+ACK probe (mostly historical:
-                             modern stacks RST regardless).     needs root
+                             modern stacks RST regardless).     needs root.
+
   -sA                        ACK scan: maps firewall rules (unfiltered/filtered).
-                             Runs as an extra informational pass. needs root
-  -sU                        also scan UDP (no root needed)
-  -sT                        explicit connect scan (the default)
+                             Runs as an extra informational pass. needs root.
+
+  -sU                        also scan UDP (no root needed).
+
+  -sT                        explicit connect scan (the default).
 
 SERVICE / OS / PATH:
   -sV                        proper service+version detection: waits for a
@@ -107,39 +119,64 @@ SERVICE / OS / PATH:
                              lookup with it (far more accurate than guessing
                              from banner text). Also finds TLS and web services
                              on non-standard ports.
+
   -sC                        run Crown's default script set (adds http-title,
                              http-methods, http-robots, tls-info on top of the
-                             stages that already run)
+                             stages that already run).
+
   --script <list>            run ONLY these scripts / categories
-                             (comma separated; ids or: default safe discovery all)
+                             (comma separated; ids or: default safe discovery all).
+
   -O                         OS detection (TCP stack fingerprint from a SYN-ACK:
-                             TTL, window, option order). needs root, IPv4 only
+                             TTL, window, option order). needs root, IPv4 only.
+
   --osscan-guess, --fuzzy    show the closest OS matches with accuracy %,
-                             even when there is no confident match
+                             even when there is no confident match.
+
   --traceroute               hop-by-hop path to the target (TCP SYN probes with
-                             rising TTL + ICMP time-exceeded). needs root
+                             rising TTL + ICMP time-exceeded). needs root.
+
   -A                         aggressive: -sV -sC -O --traceroute
 
 TIMING:
-  -T<0-4>                    0 paranoid  1 sneaky  2 polite  3 normal [default]  4 aggressive
-      --concurrency <N>      override concurrency
-      --timeout-ms <N>       override per-probe timeout (ms)
-      --max-retries <N>      retransmissions for raw/UDP probes (default 1)
+  -T<0-4>                    0 paranoid  1 sneaky  2 polite  3 normal [default]  4 aggressive.
+
+      --concurrency <N>      override concurrency.
+
+      --timeout-ms <N>       override per-probe timeout (ms).
+
+      --max-retries <N>      retransmissions for raw/UDP probes (default 1).
 
 OUTPUT / DISPLAY:
-  -v, -vv                    verbosity (-v: live "Discovered open port" lines)
+  -v, -vv                    verbosity (-v: live "Discovered open port" lines).
+
   --reason                   show why each port got its state (syn-ack, reset,
-                             no-response, port-unreach, admin-prohibited ...)
-  --open                     only show open (or possibly open) ports
-  -oN <file>                 normal text report
-  -oJ <file>                 structured JSON report
-  -oX <file>                 nmap-style XML report
-  -oA <base>                 all three: <base>.txt <base>.json <base>.xml
+                             no-response, port-unreach, admin-prohibited ...).
+
+  --open                     only show open (or possibly open) ports.
+
+  -oN <file>                 normal text report.
+
+  -oJ <file>                 structured JSON report.
+
+  -oX <file>                 nmap-style XML report.
+
+  -oA <base>                 all three: <base>.txt <base>.json <base>.xml.
 
 RECON MODULES (all on by default; disable what you don't need):
-      --no-banners  --no-http  --no-tls  --no-dns  --no-subdomains
-      --no-dirs  --no-webtech  --no-vuln
-  (-Pn is accepted and ignored: Crown never does host discovery.)
+--no-banners  
+--no-http  
+--no-tls  
+--no-dns  
+--no-subdomains
+--no-dirs  
+--no-webtech  
+--no-vuln
+
+WORLDLISTS (for directory probing):
+  -w1, --worldlist1          use built-in worldlist level 1 (worldlist/1.txt).
+
+  -w2, --worldlist2          use built-in worldlist level 2 (worldlist/2.txt).
 
 VULNERABILITY LOOKUP (live, via NVD):
   With -sV Crown queries NVD by CPE (precise); otherwise by banner keyword.
@@ -157,13 +194,9 @@ EXAMPLES:
   crown 10.10.10.5 -p- -T4 -v
 
 WHAT CROWN DELIBERATELY DOES NOT DO:
-  No exploit code, no credential brute-forcing, no decoy scanning (-D) or
-  source-IP spoofing (-S).
-
-LEGAL:
-  Only scan hosts you own or are explicitly authorized to test. Unauthorized
-  scanning is illegal in most jurisdictions, including Malaysia's Computer
-  Crimes Act 1997."#
+  im not put (-D),(-S),(-Pn). Because I couldn't find it or don't yet know how to make it—if you happen to know, please help.
+  and if you know how to implement them cleanly,
+  feel free to open a Pull Request or issue"#
     );
 }
 
@@ -207,7 +240,7 @@ pub fn parse() -> Args {
 }
 
 pub fn parse_from(argv: &[String]) -> Args {
-    let mut a = Args {
+    let mut a: Args = Args {
         targets: Vec::new(),
         input_list: None,
         exclude: Vec::new(),
@@ -227,6 +260,7 @@ pub fn parse_from(argv: &[String]) -> Args {
         tls: true,
         dirs: true,
         webtech: true,
+        worldlist_level: None, // [ADDED] nilai lalai tiada wordlist level dipilih
         raw_scan_type: None,
         ack_scan: false,
         udp_scan: false,
@@ -268,6 +302,8 @@ pub fn parse_from(argv: &[String]) -> Args {
             "--no-tls" => a.tls = false,
             "--no-dirs" => a.dirs = false,
             "--no-webtech" => a.webtech = false,
+            "-w1" | "--worldlist1" => a.worldlist_level = Some(1), // [ADDED] tangkap flag level 1
+            "-w2" | "--worldlist2" => a.worldlist_level = Some(2), // [ADDED] tangkap flag level 2
             "-sT" | "-Pn" => {}
             "-sS" => a.raw_scan_type = Some(ScanType::Syn),
             "-sN" => a.raw_scan_type = Some(ScanType::Null),
@@ -340,6 +376,11 @@ pub fn parse_from(argv: &[String]) -> Args {
     }
     a.concurrency = concurrency;
     a.timeout_ms = timeout_ms;
+
+    // [ADDED] jika user pilih worldlist level tapi lupa buang `--no-dirs`, beri amaran ringkas
+    if a.worldlist_level.is_some() && !a.dirs {
+        eprintln!("Note: worldlist flag set while --no-dirs is active; directory probing is disabled.");
+    }
 
     // Strip URL decoration from every target: Crown scans hosts, not URLs.
     for t in a.targets.iter_mut() {
@@ -416,5 +457,13 @@ mod tests {
         let a = p(&["https://example.com/x", "--osscan-guess"]);
         assert!(a.os_detect);
         assert_eq!(a.targets, vec!["example.com"]);
+    }
+
+    #[test] // [ADDED] semak parsing flag -w1 / --worldlist1 dan -w2 / --worldlist2
+    fn worldlist_flags_set_expected_level() {
+        assert_eq!(p(&["host", "-w1"]).worldlist_level, Some(1));
+        assert_eq!(p(&["host", "--worldlist1"]).worldlist_level, Some(1));
+        assert_eq!(p(&["host", "-w2"]).worldlist_level, Some(2));
+        assert_eq!(p(&["host", "--worldlist2"]).worldlist_level, Some(2));
     }
 }

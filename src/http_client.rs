@@ -87,6 +87,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// Sends one request. `max_body` caps how much BODY we keep (headers are
 /// always kept). Returns None on connect/handshake/parse failure.
+#[allow(clippy::too_many_arguments)]
 pub async fn request(
     ip: IpAddr,
     host: &str,

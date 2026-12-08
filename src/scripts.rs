@@ -1,3 +1,4 @@
+
 // scripts.rs
 // -----------------------------------------------------------------------------
 // Script engine for -sC / --script. (nmap's NSE is Lua; Crown's scripts are
@@ -28,6 +29,7 @@ pub struct Ctx<'a> {
     pub tls: bool,
     pub timeout_ms: u64,
     pub concurrency: usize,
+    pub worldlist_level: Option<u8>, // [ADDED] bawa pilihan worldlist (-w1 / -w2 / etc.) ke skrip
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,7 +187,17 @@ async fn run(def: &Def, c: &Ctx<'_>) -> Option<String> {
             join(v)
         }
         "http-enum" => {
-            let hits = crate::dirs::probe(c.ip, c.host, c.port, c.tls, c.timeout_ms, c.concurrency.min(50)).await;
+            // [CHANGED] salurkan `c.worldlist_level` ke `dirs::probe(...)` supaya guna worldlist yang dipilih
+            let hits = crate::dirs::probe(
+                c.ip,
+                c.host,
+                c.port,
+                c.tls,
+                c.timeout_ms,
+                c.concurrency.min(50),
+                c.worldlist_level,
+            )
+            .await;
             join(crate::dirs::lines(&hits))
         }
         "http-title" => {
@@ -230,7 +242,8 @@ async fn run(def: &Def, c: &Ctx<'_>) -> Option<String> {
 }
 
 /// Runs `defs` against every open TCP port they apply to and attaches results.
-pub async fn run_all(ip: IpAddr, host: &str, ports: &mut [PortRecord], defs: &[&'static Def], timeout_ms: u64, concurrency: usize) {
+// [CHANGED] tambah `worldlist_level: Option<u8>` supaya `run_all` boleh isikan dalam `Ctx`
+pub async fn run_all(ip: IpAddr, host: &str, ports: &mut [PortRecord], defs: &[&'static Def], timeout_ms: u64, concurrency: usize, worldlist_level: Option<u8>) {
     let mut jobs: Vec<(usize, &'static Def, u16, bool)> = Vec::new();
     for (i, rec) in ports.iter().enumerate() {
         if rec.proto != Proto::Tcp || rec.state != PortState::Open {
@@ -249,7 +262,7 @@ pub async fn run_all(ip: IpAddr, host: &str, ports: &mut [PortRecord], defs: &[&
     }
     let results: Vec<(usize, &'static str, Option<String>)> = stream::iter(jobs)
         .map(|(i, d, port, tls)| async move {
-            let ctx = Ctx { ip, host, port, tls, timeout_ms, concurrency };
+            let ctx = Ctx { ip, host, port, tls, timeout_ms, concurrency, worldlist_level }; // [CHANGED]
             crate::output::vlog(2, format!("[*] script {} on {}/tcp", d.id, port));
             (i, d.id, run(d, &ctx).await)
         })

@@ -1,6 +1,6 @@
 [package]
 name = "crown"
-version = "0.5.0"
+version = "1.2.0"
 edition = "2021"
 description = "Crown - modular, authorized-use recon suite (nmap-style flags)"
 

@@ -37,6 +37,7 @@ pub fn local_ip_for(target: IpAddr) -> Option<IpAddr> {
 /// Raises the soft open-files limit to the hard limit (Linux/Unix) and returns
 /// the resulting soft limit. Every in-flight connect() uses one descriptor, so
 /// this is what stops high concurrency from silently turning into errors.
+#[allow(clippy::unnecessary_cast)] // `rlim_t` width varies across Unix targets.
 pub fn raise_nofile() -> u64 {
     #[cfg(unix)]
     unsafe {
@@ -62,11 +63,11 @@ pub fn raise_nofile() -> u64 {
 /// RFC 1071 internet checksum.
 pub fn checksum(data: &[u8]) -> u16 {
     let mut sum: u32 = 0;
-    let mut chunks = data.chunks_exact(2);
-    for chunk in &mut chunks {
-        sum += u16::from_be_bytes([chunk[0], chunk[1]]) as u32;
+    let (chunks, remainder) = data.as_chunks::<2>();
+    for chunk in chunks {
+        sum += u16::from_be_bytes(*chunk) as u32;
     }
-    if let [last] = chunks.remainder() {
+    if let [last] = remainder {
         sum += (*last as u32) << 8;
     }
     while sum >> 16 != 0 {

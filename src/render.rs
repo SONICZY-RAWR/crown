@@ -32,7 +32,7 @@ const COLLAPSE_OVER: usize = 25;
 
 /// Splits ports into (shown, collapsed-summary). With `open_only`, everything
 /// not open-ish is simply dropped (nmap prints no "Not shown" line then).
-pub fn visible<'a>(ports: &'a [PortRecord], open_only: bool) -> (Vec<&'a PortRecord>, Vec<Collapsed>) {
+pub fn visible(ports: &[PortRecord], open_only: bool) -> (Vec<&PortRecord>, Vec<Collapsed>) {
     if open_only {
         return (ports.iter().filter(|p| p.state.is_open_ish()).collect(), Vec::new());
     }
@@ -137,7 +137,7 @@ pub fn print_host(args: &Args, rep: &HostReport, display: &str) {
             if show_version {
                 line.push_str(&format!("  {ver}"));
             }
-            log(line.trim_end().to_string());
+            log(line.trim_end());
             print_scripts(rec);
         }
     }

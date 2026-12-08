@@ -112,7 +112,7 @@ fn score(sig: &OsSig, o: &Observation) -> u8 {
 
 pub fn analyze(o: &Observation, guess: bool) -> OsInfo {
     let mut all: Vec<OsMatch> = OS_SIGS.iter().map(|s| OsMatch { name: s.name.to_string(), accuracy: score(s, o) }).collect();
-    all.sort_by(|a, b| b.accuracy.cmp(&a.accuracy));
+    all.sort_by_key(|a| std::cmp::Reverse(a.accuracy));
     let matches: Vec<OsMatch> = if guess {
         all.into_iter().filter(|m| m.accuracy >= 40).take(4).collect()
     } else {

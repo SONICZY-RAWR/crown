@@ -1,29 +1,17 @@
 // dirs.rs
 // -----------------------------------------------------------------------------
-// Common-path discovery (gobuster/dirsearch idea) with a small built-in
-// wordlist: robots.txt, .git/HEAD, .env, admin panels, backups...
-//
-// Each request is a plain GET, exactly what a browser does. Finding that
-// /.git/HEAD or /.env answers tells you a deployment mistake exists.
-//
-// Fix: WILDCARD / SOFT-404 detection. First we request a random path that
-// cannot exist. If the server answers it with something other than 404 (200 for
-// everything, or a redirect-everything-to-HTTPS rule), then any hit that looks
-// the same as that baseline is dropped — before, such servers produced one
-// false positive per path. Works over HTTPS.
+// Path discovery using external wordlists (loaded via `worldlist.rs`), paired
+// with wildcard / soft-404 filtering so catch-all responses or uniform
+// redirects don't flood the results with false positives. Works over HTTPS.
 // -----------------------------------------------------------------------------
 
 use crate::http_client::{self, Response};
+use crate::worldlist; // [ADDED] import modul worldlist untuk muat senarai path
 use futures::stream::{self, StreamExt};
 use rand::Rng;
 use std::net::IpAddr;
 
-const COMMON_PATHS: &[&str] = &[
-    "robots.txt", "sitemap.xml", ".git/HEAD", ".git/config", ".env", ".env.local", "config.php.bak",
-    "backup.zip", "backup.sql", ".DS_Store", "wp-login.php", "wp-admin/", "admin/", "administrator/",
-    "phpinfo.php", "server-status", ".well-known/security.txt", "api/", "api/v1/", "swagger.json",
-    "swagger-ui.html", ".htaccess", "web.config", "composer.json", "package.json",
-];
+// [CHANGED] `COMMON_PATHS` dibuang sebab senarai path diurus terus melalui fail worldlist
 
 #[derive(Debug, Clone)]
 pub struct PathHit {
@@ -60,7 +48,29 @@ async fn get(ip: IpAddr, host: &str, port: u16, tls: bool, path: &str, timeout_m
     http_client::request(ip, host, port, tls, "GET", &format!("/{path}"), timeout_ms, 4096).await
 }
 
-pub async fn probe(ip: IpAddr, host: &str, port: u16, tls: bool, timeout_ms: u64, concurrency: usize) -> Vec<PathHit> {
+// [CHANGED] terima `worldlist_level: Option<u8>` untuk pilih worldlist level (contoh: 1 atau 2)
+pub async fn probe(
+    ip: IpAddr,
+    host: &str,
+    port: u16,
+    tls: bool,
+    timeout_ms: u64,
+    concurrency: usize,
+    worldlist_level: Option<u8>, // [ADDED]
+) -> Vec<PathHit> {
+    // [CHANGED] muat senarai path terus dari `worldlist::load(...)`; jika tiada level dipilih, `Vec::new()`
+    let loaded_paths: Vec<String> = match worldlist_level {
+        Some(lvl) => worldlist::load(worldlist::built_in_path(lvl))
+            .into_iter()
+            .map(|s| s.trim_start_matches('/').to_string())
+            .collect(),
+        None => Vec::new(),
+    };
+
+    if loaded_paths.is_empty() { // [ADDED] tiada path untuk di-probe, terus pulang kosong
+        return Vec::new();
+    }
+
     let token: String = format!("crown-{:08x}", rand::thread_rng().gen::<u32>());
     let baseline = get(ip, host, port, tls, &token, timeout_ms).await.map(|r| Baseline {
         status: r.status,
@@ -70,18 +80,18 @@ pub async fn probe(ip: IpAddr, host: &str, port: u16, tls: bool, timeout_ms: u64
     });
     let baseline = baseline.as_ref();
 
-    let mut hits: Vec<PathHit> = stream::iter(COMMON_PATHS.iter())
+    let mut hits: Vec<PathHit> = stream::iter(loaded_paths.into_iter()) // [CHANGED] scan dari `loaded_paths`
         .map(|path| async move {
-            let r = get(ip, host, port, tls, path, timeout_ms).await?;
+            let r = get(ip, host, port, tls, &path, timeout_ms).await?; // [CHANGED]
             if r.status == 404 {
                 return None;
             }
             if let Some(b) = baseline {
-                if is_wildcard(b, path, &r) {
+                if is_wildcard(b, &path, &r) { // [CHANGED]
                     return None;
                 }
             }
-            Some(PathHit { path: path.to_string(), status: r.status })
+            Some(PathHit { path, status: r.status }) // [CHANGED]
         })
         .buffer_unordered(concurrency.max(1))
         .filter_map(|r| async move { r })
