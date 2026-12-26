@@ -28,8 +28,8 @@ const TOP_TCP: &[u16] = &[
 
 /// Built-in UDP ports, most common first.
 const TOP_UDP: &[u16] = &[
-    631, 161, 137, 123, 138, 1434, 445, 135, 67, 53, 139, 500, 68, 520, 1900, 4500, 514, 49152, 162,
-    69, 5353, 111, 1701, 1812, 443, 5060, 389, 177, 2049, 11211,
+    631, 161, 137, 123, 138, 1434, 445, 135, 67, 53, 139, 500, 68, 520, 1900, 4500, 514, 49152,
+    162, 69, 5353, 111, 1701, 1812, 443, 5060, 389, 177, 2049, 11211,
 ];
 
 /// Crown's original default TCP list (~90 ports, ascending) — still the
@@ -48,6 +48,10 @@ pub fn common_ports() -> Vec<u16> {
 pub fn default_udp_ports() -> Vec<u16> {
     TOP_UDP.iter().copied().take(20).collect()
 }
+
+/*pub fn all_ports() -> Vec<u16> {
+    (1.=u16::MAX).collect()
+}*/
 
 struct ServiceEntry {
     name: String,
@@ -83,14 +87,23 @@ fn parse_nmap_services(text: &str) -> Vec<ServiceEntry> {
         let (Some(name), Some(pp), Some(freq)) = (it.next(), it.next(), it.next()) else {
             continue;
         };
-        let Some((port, proto)) = pp.split_once('/') else { continue };
+        let Some((port, proto)) = pp.split_once('/') else {
+            continue;
+        };
         let proto = match proto {
             "tcp" => Proto::Tcp,
             "udp" => Proto::Udp,
             _ => continue,
         };
-        let (Ok(port), Ok(freq)) = (port.parse::<u16>(), freq.parse::<f64>()) else { continue };
-        out.push(ServiceEntry { name: name.to_string(), port, proto, freq });
+        let (Ok(port), Ok(freq)) = (port.parse::<u16>(), freq.parse::<f64>()) else {
+            continue;
+        };
+        out.push(ServiceEntry {
+            name: name.to_string(),
+            port,
+            proto,
+            freq,
+        });
     }
     out
 }
@@ -105,12 +118,26 @@ fn services() -> &'static Option<Vec<ServiceEntry>> {
 pub fn top_ports(n: usize, proto: Proto) -> (Vec<u16>, Option<String>) {
     if let Some(entries) = services() {
         let mut v: Vec<&ServiceEntry> = entries.iter().filter(|e| e.proto == proto).collect();
-        v.sort_by(|a, b| b.freq.partial_cmp(&a.freq).unwrap_or(std::cmp::Ordering::Equal).then(a.port.cmp(&b.port)));
+        v.sort_by(|a, b| {
+            b.freq
+                .partial_cmp(&a.freq)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.port.cmp(&b.port))
+        });
         let mut seen = std::collections::HashSet::new();
-        let ports: Vec<u16> = v.iter().map(|e| e.port).filter(|p| seen.insert(*p)).take(n).collect();
+        let ports: Vec<u16> = v
+            .iter()
+            .map(|e| e.port)
+            .filter(|p| seen.insert(*p))
+            .take(n)
+            .collect();
         return (ports, None);
     }
-    let builtin = if proto == Proto::Tcp { TOP_TCP } else { TOP_UDP };
+    let builtin = if proto == Proto::Tcp {
+        TOP_TCP
+    } else {
+        TOP_UDP
+    };
     let take = n.min(builtin.len());
     let note = if n > builtin.len() {
         Some(format!(
@@ -125,20 +152,73 @@ pub fn top_ports(n: usize, proto: Proto) -> (Vec<u16>, Option<String>) {
 }
 
 const FALLBACK_NAMES: &[(u16, &str)] = &[
-    (7, "echo"), (13, "daytime"), (21, "ftp"), (22, "ssh"), (23, "telnet"), (25, "smtp"),
-    (37, "time"), (53, "domain"), (67, "dhcps"), (68, "dhcpc"), (69, "tftp"), (79, "finger"),
-    (80, "http"), (81, "hosts2-ns"), (88, "kerberos-sec"), (110, "pop3"), (111, "rpcbind"),
-    (113, "ident"), (119, "nntp"), (123, "ntp"), (135, "msrpc"), (137, "netbios-ns"),
-    (138, "netbios-dgm"), (139, "netbios-ssn"), (143, "imap"), (161, "snmp"), (162, "snmptrap"),
-    (179, "bgp"), (389, "ldap"), (443, "https"), (445, "microsoft-ds"), (465, "smtps"),
-    (500, "isakmp"), (514, "syslog"), (515, "printer"), (548, "afp"), (554, "rtsp"),
-    (587, "submission"), (631, "ipp"), (636, "ldapssl"), (873, "rsync"), (993, "imaps"),
-    (995, "pop3s"), (1433, "ms-sql-s"), (1521, "oracle"), (1723, "pptp"), (1900, "upnp"),
-    (2049, "nfs"), (2121, "ccproxy-ftp"), (3128, "squid-http"), (3306, "mysql"),
-    (3389, "ms-wbt-server"), (5060, "sip"), (5353, "zeroconf"), (5432, "postgresql"),
-    (5900, "vnc"), (5985, "wsman"), (6379, "redis"), (8000, "http-alt"), (8008, "http"),
-    (8080, "http-proxy"), (8443, "https-alt"), (8888, "sun-answerbook"), (9100, "jetdirect"),
-    (10000, "snet-sensor-mgmt"), (11211, "memcache"), (27017, "mongod"),
+    (7, "echo"),
+    (13, "daytime"),
+    (21, "ftp"),
+    (22, "ssh"),
+    (23, "telnet"),
+    (25, "smtp"),
+    (37, "time"),
+    (53, "domain"),
+    (67, "dhcps"),
+    (68, "dhcpc"),
+    (69, "tftp"),
+    (79, "finger"),
+    (80, "http"),
+    (81, "hosts2-ns"),
+    (88, "kerberos-sec"),
+    (110, "pop3"),
+    (111, "rpcbind"),
+    (113, "ident"),
+    (119, "nntp"),
+    (123, "ntp"),
+    (135, "msrpc"),
+    (137, "netbios-ns"),
+    (138, "netbios-dgm"),
+    (139, "netbios-ssn"),
+    (143, "imap"),
+    (161, "snmp"),
+    (162, "snmptrap"),
+    (179, "bgp"),
+    (389, "ldap"),
+    (443, "https"),
+    (445, "microsoft-ds"),
+    (465, "smtps"),
+    (500, "isakmp"),
+    (514, "syslog"),
+    (515, "printer"),
+    (548, "afp"),
+    (554, "rtsp"),
+    (587, "submission"),
+    (631, "ipp"),
+    (636, "ldapssl"),
+    (873, "rsync"),
+    (993, "imaps"),
+    (995, "pop3s"),
+    (1433, "ms-sql-s"),
+    (1521, "oracle"),
+    (1723, "pptp"),
+    (1900, "upnp"),
+    (2049, "nfs"),
+    (2121, "ccproxy-ftp"),
+    (3128, "squid-http"),
+    (3306, "mysql"),
+    (3389, "ms-wbt-server"),
+    (5060, "sip"),
+    (5353, "zeroconf"),
+    (5432, "postgresql"),
+    (5900, "vnc"),
+    (5985, "wsman"),
+    (6379, "redis"),
+    (8000, "http-alt"),
+    (8008, "http"),
+    (8080, "http-proxy"),
+    (8443, "https-alt"),
+    (8888, "sun-answerbook"),
+    (9100, "jetdirect"),
+    (10000, "snet-sensor-mgmt"),
+    (11211, "memcache"),
+    (27017, "mongod"),
 ];
 
 /// Port -> service name guess (what nmap prints without -sV).
@@ -156,7 +236,10 @@ pub fn service_name(port: u16, proto: Proto) -> Option<String> {
     if let Some(n) = map.get(&(port, proto)) {
         return Some(n.clone());
     }
-    FALLBACK_NAMES.iter().find(|(p, _)| *p == port).map(|(_, n)| n.to_string())
+    FALLBACK_NAMES
+        .iter()
+        .find(|(p, _)| *p == port)
+        .map(|(_, n)| n.to_string())
 }
 
 /// Parses a port spec like "80,443,8000-8010" into a Vec<u16>.
@@ -183,8 +266,16 @@ pub fn parse_port_spec(spec: &str) -> Result<Vec<u16>, String> {
         }
         let bad = || format!("invalid port spec '{part}' (use e.g. 22,80,8000-8010 or -)");
         if let Some((a, b)) = part.split_once('-') {
-            let start: u32 = if a.trim().is_empty() { 1 } else { a.trim().parse().map_err(|_| bad())? };
-            let end: u32 = if b.trim().is_empty() { 65535 } else { b.trim().parse().map_err(|_| bad())? };
+            let start: u32 = if a.trim().is_empty() {
+                1
+            } else {
+                a.trim().parse().map_err(|_| bad())?
+            };
+            let end: u32 = if b.trim().is_empty() {
+                65535
+            } else {
+                b.trim().parse().map_err(|_| bad())?
+            };
             if start > end || end > 65535 {
                 return Err(bad());
             }
@@ -218,7 +309,10 @@ mod tests {
 
     #[test]
     fn mixed_spec_parses_and_dedupes() {
-        assert_eq!(parse_port_spec("22,80,8000-8002,80").unwrap(), vec![22, 80, 8000, 8001, 8002]);
+        assert_eq!(
+            parse_port_spec("22,80,8000-8002,80").unwrap(),
+            vec![22, 80, 8000, 8001, 8002]
+        );
     }
 
     #[test]
