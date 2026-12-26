@@ -30,7 +30,12 @@ async fn scan_port(ip: IpAddr, port: u16, timeout_ms: u64) -> PortRecord {
     let mut emfile_retries = 0;
     let (state, reason) = loop {
         match timeout(Duration::from_millis(timeout_ms), TcpStream::connect(addr)).await {
-            Ok(Ok(_)) => break (PortState::Open, "syn-ack"),
+            Ok(Ok(stream)) => {
+                if stream.local_addr().ok() == Some(addr) {
+                    break (PortState::Closed, "self-connect");
+                }
+                break (PortState::Open, "syn-ack");
+            } //add new
             Ok(Err(e)) => {
                 if e.kind() == std::io::ErrorKind::ConnectionRefused {
                     break (PortState::Closed, "conn-refused");
@@ -57,7 +62,12 @@ async fn scan_port(ip: IpAddr, port: u16, timeout_ms: u64) -> PortRecord {
 }
 
 /// Scans `ports` concurrently, capped at `concurrency` connects in flight.
-pub async fn scan_ports(ip: IpAddr, ports: &[u16], timeout_ms: u64, concurrency: usize) -> Vec<PortRecord> {
+pub async fn scan_ports(
+    ip: IpAddr,
+    ports: &[u16],
+    timeout_ms: u64,
+    concurrency: usize,
+) -> Vec<PortRecord> {
     let mut recs: Vec<PortRecord> = stream::iter(ports.to_vec())
         .map(|port| async move { scan_port(ip, port, timeout_ms).await })
         .buffer_unordered(concurrency.max(1))

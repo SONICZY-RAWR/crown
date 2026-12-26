@@ -49,10 +49,6 @@ pub fn default_udp_ports() -> Vec<u16> {
     TOP_UDP.iter().copied().take(20).collect()
 }
 
-/*pub fn all_ports() -> Vec<u16> {
-    (1.=u16::MAX).collect()
-}*/
-
 struct ServiceEntry {
     name: String,
     port: u16,
