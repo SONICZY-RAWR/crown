@@ -68,7 +68,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use targets::Target;
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn resolve_ports(args: &Args, proto: Proto) -> Result<Vec<u16>, String> {
@@ -93,7 +96,11 @@ fn resolve_ports(args: &Args, proto: Proto) -> Result<Vec<u16>, String> {
             }
             Ok(list)
         }
-        None => Ok(if proto == Proto::Tcp { ports::common_ports() } else { ports::default_udp_ports() }),
+        None => Ok(if proto == Proto::Tcp {
+            ports::common_ports()
+        } else {
+            ports::default_udp_ports()
+        }),
     }
 }
 
@@ -104,23 +111,49 @@ fn scan_label(args: &Args) -> String {
     }
 }
 
-async fn run_raw(ip: std::net::IpAddr, ports: Vec<u16>, st: ScanType, timeout_ms: u64, retries: u8) -> Result<Vec<PortRecord>, String> {
-    tokio::task::spawn_blocking(move || raw_scan::scan_blocking(ip, &ports, st, timeout_ms, retries))
-        .await
-        .map_err(|e| e.to_string())?
+async fn run_raw(
+    ip: std::net::IpAddr,
+    ports: Vec<u16>,
+    st: ScanType,
+    timeout_ms: u64,
+    retries: u8,
+) -> Result<Vec<PortRecord>, String> {
+    tokio::task::spawn_blocking(move || {
+        raw_scan::scan_blocking(ip, &ports, st, timeout_ms, retries)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// open|filtered TCP ports (NULL/FIN/Xmas/Maimon) can't be followed up as-is;
 /// a quick connect() decides whether something is really listening.
-async fn confirm_open_filtered(ip: std::net::IpAddr, recs: &mut [PortRecord], timeout_ms: u64, concurrency: usize) {
-    let candidates: Vec<u16> = recs.iter().filter(|r| r.proto == Proto::Tcp && r.state == PortState::OpenFiltered).map(|r| r.port).collect();
+async fn confirm_open_filtered(
+    ip: std::net::IpAddr,
+    recs: &mut [PortRecord],
+    timeout_ms: u64,
+    concurrency: usize,
+) {
+    let candidates: Vec<u16> = recs
+        .iter()
+        .filter(|r| r.proto == Proto::Tcp && r.state == PortState::OpenFiltered)
+        .map(|r| r.port)
+        .collect();
     if candidates.is_empty() {
         return;
     }
-    vlog(1, format!("[*] confirming {} open|filtered port(s) with connect()", candidates.len()));
+    vlog(
+        1,
+        format!(
+            "[*] confirming {} open|filtered port(s) with connect()",
+            candidates.len()
+        ),
+    );
     let confirmed = scanner::scan_ports(ip, &candidates, timeout_ms, concurrency).await;
     for c in confirmed {
-        if let Some(r) = recs.iter_mut().find(|r| r.proto == Proto::Tcp && r.port == c.port) {
+        if let Some(r) = recs
+            .iter_mut()
+            .find(|r| r.proto == Proto::Tcp && r.port == c.port)
+        {
             if matches!(c.state, PortState::Open | PortState::Closed) {
                 r.state = c.state;
                 r.reason = c.reason;
@@ -129,15 +162,29 @@ async fn confirm_open_filtered(ip: std::net::IpAddr, recs: &mut [PortRecord], ti
     }
 }
 
-async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16], concurrency: usize) -> HostReport {
+async fn scan_host(
+    args: &Args,
+    t: &Target,
+    tcp_ports: &[u16],
+    udp_ports: &[u16],
+    concurrency: usize,
+) -> HostReport {
     let start = Instant::now();
     let ip = t.ip;
-    let host = if t.is_literal { String::new() } else { t.name.clone() };
+    let host = if t.is_literal {
+        String::new()
+    } else {
+        t.name.clone()
+    };
     log(format!("\n{} {}", "Target:".bold(), t.display()));
 
     // --- Stage 1: DNS ---------------------------------------------------------
     if args.dns {
-        let dns_target = if t.is_literal { ip.to_string() } else { t.name.clone() };
+        let dns_target = if t.is_literal {
+            ip.to_string()
+        } else {
+            t.name.clone()
+        };
         let dns = dns_recon::lookup(&dns_target).await;
         dns_recon::print_results(&dns_target, &dns);
         if !dns.ns.is_empty() && !t.is_literal {
@@ -156,34 +203,86 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
     let mut ports: Vec<PortRecord> = Vec::new();
     let scan_start = Instant::now();
     if let Some(st) = args.raw_scan_type {
-        log(format!("\n{} {} scan: {} ports ({}ms timeout, {} retr{})", "Scanning:".bold(), st.flag_name(), tcp_ports.len(), args.timeout_ms, args.max_retries, if args.max_retries == 1 { "y" } else { "ies" }));
-        match run_raw(ip, tcp_ports.to_vec(), st, args.timeout_ms, args.max_retries).await {
+        log(format!(
+            "\n{} {} scan: {} ports ({}ms timeout, {} retr{})",
+            "Scanning:".bold(),
+            st.flag_name(),
+            tcp_ports.len(),
+            args.timeout_ms,
+            args.max_retries,
+            if args.max_retries == 1 { "y" } else { "ies" }
+        ));
+        match run_raw(
+            ip,
+            tcp_ports.to_vec(),
+            st,
+            args.timeout_ms,
+            args.max_retries,
+        )
+        .await
+        {
             Ok(r) => ports = r,
             Err(e) => log(format!("{} raw scan failed: {e}", "[!]".red())),
         }
     } else {
-        log(format!("\n{} {} ports ({} concurrency, {}ms timeout)", "Scanning:".bold(), tcp_ports.len(), concurrency, args.timeout_ms));
+        log(format!(
+            "\n{} {} ports ({} concurrency, {}ms timeout)",
+            "Scanning:".bold(),
+            tcp_ports.len(),
+            concurrency,
+            args.timeout_ms
+        ));
         ports = scanner::scan_ports(ip, tcp_ports, args.timeout_ms, concurrency).await;
     }
-    log(format!("{} scan finished in {:.2}s", "[*]".blue(), scan_start.elapsed().as_secs_f32()));
+    log(format!(
+        "{} scan finished in {:.2}s",
+        "[*]".blue(),
+        scan_start.elapsed().as_secs_f32()
+    ));
 
     let mut ack_ports = Vec::new();
     if args.ack_scan {
-        match run_raw(ip, tcp_ports.to_vec(), ScanType::Ack, args.timeout_ms, args.max_retries).await {
+        match run_raw(
+            ip,
+            tcp_ports.to_vec(),
+            ScanType::Ack,
+            args.timeout_ms,
+            args.max_retries,
+        )
+        .await
+        {
             Ok(r) => ack_ports = r,
             Err(e) => log(format!("{} ACK scan failed: {e}", "[!]".red())),
         }
     }
     if args.udp_scan {
-        log(format!("\n{} {} ports", "UDP scan:".bold(), udp_ports.len()));
-        ports.extend(udp_scan::scan_ports(ip, udp_ports, args.timeout_ms, concurrency, args.max_retries).await);
+        log(format!(
+            "\n{} {} ports",
+            "UDP scan:".bold(),
+            udp_ports.len()
+        ));
+        ports.extend(
+            udp_scan::scan_ports(
+                ip,
+                udp_ports,
+                args.timeout_ms,
+                concurrency,
+                args.max_retries,
+            )
+            .await,
+        );
     }
 
     if args.raw_scan_type.is_some() {
         confirm_open_filtered(ip, &mut ports, args.timeout_ms, concurrency).await;
     }
 
-    let open_tcp: Vec<usize> = ports.iter().enumerate().filter(|(_, r)| r.proto == Proto::Tcp && r.state == PortState::Open).map(|(i, _)| i).collect();
+    let open_tcp: Vec<usize> = ports
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.proto == Proto::Tcp && r.state == PortState::Open)
+        .map(|(i, _)| i)
+        .collect();
 
     // --- Stage 4: service/version detection ------------------------------------------
     if args.service_version && !open_tcp.is_empty() {
@@ -191,7 +290,12 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
         let jobs: Vec<(usize, u16)> = open_tcp.iter().map(|&i| (i, ports[i].port)).collect();
         let host_ref = host.as_str();
         let found: Vec<(usize, report::ServiceInfo)> = stream::iter(jobs)
-            .map(|(i, port)| async move { (i, service::detect(ip, host_ref, port, args.timeout_ms.max(500)).await) })
+            .map(|(i, port)| async move {
+                (
+                    i,
+                    service::detect(ip, host_ref, port, args.timeout_ms.max(500)).await,
+                )
+            })
             .buffer_unordered(32)
             .collect()
             .await;
@@ -204,10 +308,17 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
     let mut os = None;
     if args.os_detect {
         match open_tcp.first().map(|&i| ports[i].port) {
-            None => log(format!("{} OS detection needs at least one open TCP port", "[OS]".dimmed())),
+            None => log(format!(
+                "{} OS detection needs at least one open TCP port",
+                "[OS]".dimmed()
+            )),
             Some(port) => {
                 let timeout_ms = args.timeout_ms.max(500);
-                match tokio::task::spawn_blocking(move || os_fingerprint::probe_blocking(ip, port, timeout_ms)).await {
+                match tokio::task::spawn_blocking(move || {
+                    os_fingerprint::probe_blocking(ip, port, timeout_ms)
+                })
+                .await
+                {
                     Ok(Ok(obs)) => {
                         vlog(2, format!("[*] SYN-ACK: ttl={} window={} df={} opts=[{}] mss={:?} wscale={:?}", obs.ttl, obs.window, obs.df, obs.options, obs.mss, obs.wscale));
                         os = Some(os_fingerprint::analyze(&obs, args.osscan_guess));
@@ -222,14 +333,20 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
     // --- Stage 6: basic banners (when -sV is off) ---------------------------------------
     if args.banners && !args.service_version && !open_tcp.is_empty() {
         let jobs: Vec<(usize, u16)> = open_tcp.iter().map(|&i| (i, ports[i].port)).collect();
-        let found: Vec<(usize, Option<String>)> = stream::iter(jobs)
-            .map(|(i, port)| async move { (i, banner::grab_banner(ip, port, args.timeout_ms).await) })
-            .buffer_unordered(16)
-            .collect()
-            .await;
+        let found: Vec<(usize, Option<String>)> =
+            stream::iter(jobs)
+                .map(|(i, port)| async move {
+                    (i, banner::grab_banner(ip, port, args.timeout_ms).await)
+                })
+                .buffer_unordered(16)
+                .collect()
+                .await;
         for (i, b) in found {
             if let Some(b) = b {
-                ports[i].scripts.push(ScriptOutput { id: "banner".into(), output: b });
+                ports[i].scripts.push(ScriptOutput {
+                    id: "banner".into(),
+                    output: b,
+                });
             }
         }
     }
@@ -237,9 +354,24 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
     // --- Stage 7: scripts ----------------------------------------------------------------
     let defs = scripts::select(args);
     if !defs.is_empty() && !open_tcp.is_empty() {
-        vlog(1, format!("[*] running scripts: {}", defs.iter().map(|d| d.id).collect::<Vec<_>>().join(", ")));
+        vlog(
+            1,
+            format!(
+                "[*] running scripts: {}",
+                defs.iter().map(|d| d.id).collect::<Vec<_>>().join(", ")
+            ),
+        );
         // [CHANGED] hantar `args.worldlist_level` ke `scripts::run_all` supaya `http-enum` guna worldlist yang dipilih
-        scripts::run_all(ip, &host, &mut ports, &defs, args.timeout_ms.max(500), concurrency, args.worldlist_level).await;
+        scripts::run_all(
+            ip,
+            &host,
+            &mut ports,
+            &defs,
+            args.timeout_ms.max(500),
+            concurrency,
+            args.worldlist_level,
+        )
+        .await;
     }
 
     // --- Stage 8: CVE lookup ---------------------------------------------------------------
@@ -249,13 +381,26 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
             if cpe.is_none() && keyword.is_none() {
                 continue;
             }
-            vlog(1, format!("[*] NVD lookup for {}/tcp ({})", ports[i].port, cpe.clone().or(keyword.clone()).unwrap_or_default()));
+            vlog(
+                1,
+                format!(
+                    "[*] NVD lookup for {}/tcp ({})",
+                    ports[i].port,
+                    cpe.clone().or(keyword.clone()).unwrap_or_default()
+                ),
+            );
             match advisories::lookup(cpe.as_deref(), keyword.as_deref().unwrap_or("")).await {
                 Ok(hits) if !hits.is_empty() => {
-                    ports[i].scripts.push(ScriptOutput { id: "cve-lookup".into(), output: advisories::format_lines(&hits).join("\n") });
+                    ports[i].scripts.push(ScriptOutput {
+                        id: "cve-lookup".into(),
+                        output: advisories::format_lines(&hits).join("\n"),
+                    });
                 }
                 Ok(_) => {}
-                Err(e) => ports[i].scripts.push(ScriptOutput { id: "cve-lookup".into(), output: format!("lookup failed: {e}") }),
+                Err(e) => ports[i].scripts.push(ScriptOutput {
+                    id: "cve-lookup".into(),
+                    output: format!("lookup failed: {e}"),
+                }),
             }
         }
     }
@@ -267,7 +412,11 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
         let port = open_tcp.first().map(|&i| ports[i].port).unwrap_or(80);
         trace_port = Some(port);
         let timeout_ms = args.timeout_ms;
-        match tokio::task::spawn_blocking(move || traceroute::trace_blocking(ip, port, 30, timeout_ms)).await {
+        match tokio::task::spawn_blocking(move || {
+            traceroute::trace_blocking(ip, port, 30, timeout_ms)
+        })
+        .await
+        {
             Ok(Ok(h)) => hops = h,
             Ok(Err(e)) => log(format!("{} traceroute: {e}", "[!]".yellow())),
             Err(e) => log(format!("{} traceroute task failed: {e}", "[!]".red())),
@@ -290,7 +439,12 @@ async fn scan_host(args: &Args, t: &Target, tcp_ports: &[u16], udp_ports: &[u16]
 }
 
 /// What to ask NVD about this port: (cpe, keyword).
-async fn cve_query_for(args: &Args, ip: std::net::IpAddr, host: &str, rec: &PortRecord) -> (Option<String>, Option<String>) {
+async fn cve_query_for(
+    args: &Args,
+    ip: std::net::IpAddr,
+    host: &str,
+    rec: &PortRecord,
+) -> (Option<String>, Option<String>) {
     // -sV gave us product + version: that is the precise path
     if let Some(svc) = rec.service.as_ref().filter(|s| s.method == "probed") {
         if let (Some(p), Some(v)) = (&svc.product, &svc.version) {
@@ -304,7 +458,8 @@ async fn cve_query_for(args: &Args, ip: std::net::IpAddr, host: &str, rec: &Port
     }
     let (web, tls) = scripts::port_kind(rec);
     if web {
-        if let Some(r) = http_recon::fetch(ip, host, rec.port, tls, args.timeout_ms.max(500)).await {
+        if let Some(r) = http_recon::fetch(ip, host, rec.port, tls, args.timeout_ms.max(500)).await
+        {
             if let Some(server) = r.header("server") {
                 return (None, advisories::extract_keyword(server));
             }
@@ -314,14 +469,24 @@ async fn cve_query_for(args: &Args, ip: std::net::IpAddr, host: &str, rec: &Port
 }
 
 async fn name_hops(hops: &mut [report::Hop]) {
-    let Ok(resolver) = hickory_resolver::TokioAsyncResolver::tokio_from_system_conf() else { return };
+    let Ok(resolver) = hickory_resolver::TokioAsyncResolver::tokio_from_system_conf() else {
+        return;
+    };
     let names: Vec<Option<String>> = futures::future::join_all(hops.iter().map(|h| {
         let resolver = &resolver;
         let ip = h.ip;
         async move {
             let ip = ip?;
-            let r = tokio::time::timeout(std::time::Duration::from_millis(1500), resolver.reverse_lookup(ip)).await.ok()?.ok()?;
-            r.iter().next().map(|n| n.to_string().trim_end_matches('.').to_string())
+            let r = tokio::time::timeout(
+                std::time::Duration::from_millis(1500),
+                resolver.reverse_lookup(ip),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            r.iter()
+                .next()
+                .map(|n| n.to_string().trim_end_matches('.').to_string())
         }
     }))
     .await;
@@ -359,7 +524,6 @@ fn save_outputs(args: &Args, reports: &[HostReport], start_unix: u64, elapsed: f
     }
 }
 
-
 #[tokio::main]
 async fn main() {
     let args = args::parse();
@@ -384,7 +548,7 @@ async fn main() {
 ⠀⠀⠀⠀⠈⠉⠑⠒⠒⠤⠤---C-R-O-W-N---⠤⠤⠒⠒⠒⠊⠉⠁
 "#;
 
-let repo_url = "    https://github.com/SONICZY-RAWR";
+    let repo_url = "    https://github.com/SONICZY-RAWR";
 
     log(format!("{}\n{}\n", ascii.yellow().bold(), repo_url.white()));
 
@@ -394,15 +558,36 @@ let repo_url = "    https://github.com/SONICZY-RAWR";
     let mut concurrency = args.concurrency;
     let cap = nofile.saturating_sub(128).max(16) as usize;
     if concurrency > cap {
-        log(format!("{} concurrency lowered {} -> {} (open-files limit {}; raise it with `ulimit -n`)", "[*]".blue(), concurrency, cap, nofile));
+        log(format!(
+            "{} concurrency lowered {} -> {} (open-files limit {}; raise it with `ulimit -n`)",
+            "[*]".blue(),
+            concurrency,
+            cap,
+            nofile
+        ));
         concurrency = cap;
     }
 
     // [ADDED] info ringkas kalau user pilih worldlist level (contoh: -w1 / --worldlist1)
     if let Some(lvl) = args.worldlist_level {
-        let path = worldlist::built_in_path(lvl);
-        let count = worldlist::load(path).len();
-        log(format!("{} worldlist level {} loaded from `{}` ({} entries)", "[*]".blue(), lvl, path, count));
+        match (worldlist::built_in_path(lvl), worldlist::load_built_in(lvl)) {
+            (Some(path), Some(entries)) => {
+                log(format!(
+                    "{} worldlist level {} loaded from `{}` ({} entries)",
+                    "[*]".blue(),
+                    lvl,
+                    path,
+                    entries.len()
+                ));
+            }
+            _ => {
+                log(format!(
+                    "{} invalid worldlist level {}",
+                    "[!]".yellow(),
+                    lvl
+                ));
+            }
+        }
     }
 
     let targets = match targets::build(&args).await {
@@ -437,6 +622,11 @@ let repo_url = "    https://github.com/SONICZY-RAWR";
     }
 
     let elapsed = run_start.elapsed().as_secs_f32();
-    log(format!("\n{} {} host(s) scanned in {:.2}s", "Done.".bold(), reports.len(), elapsed));
+    log(format!(
+        "\n{} {} host(s) scanned in {:.2}s",
+        "Done.".bold(),
+        reports.len(),
+        elapsed
+    ));
     save_outputs(&args, &reports, start_unix, elapsed);
 }
