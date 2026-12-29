@@ -95,7 +95,8 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
 pub fn connector() -> tokio_rustls::TlsConnector {
     static CONN: OnceLock<tokio_rustls::TlsConnector> = OnceLock::new();
     CONN.get_or_init(|| {
-        #[allow(deprecated)] // ring avoids aws-lc-rs C build dependency; PQ not needed to read a cert
+        #[allow(deprecated)]
+        // ring avoids aws-lc-rs C build dependency; PQ not needed to read a cert
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut config = rustls::ClientConfig::builder()
             .dangerous() // intentional, recon-only: see AcceptAnyCert
@@ -115,24 +116,59 @@ pub fn server_name(host: &str, ip: IpAddr) -> ServerName<'static> {
 }
 
 /// Connects, handshakes, returns the leaf cert info plus TLS parameters.
-pub async fn inspect(ip: IpAddr, host: &str, port: u16, timeout_ms: u64) -> Option<(CertInfo, TlsMeta)> {
-    let tcp = tokio::time::timeout(Duration::from_millis(timeout_ms), TcpStream::connect(SocketAddr::new(ip, port)))
-        .await
-        .ok()?
-        .ok()?;
-    let tls = tokio::time::timeout(
+pub async fn inspect(
+    ip: IpAddr,
+    host: &str,
+    port: u16,
+    timeout_ms: u64,
+) -> Option<(CertInfo, TlsMeta)> {
+    let tcp = match tokio::time::timeout(
+        Duration::from_millis(timeout_ms),
+        TcpStream::connect(SocketAddr::new(ip, port)),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            crate::output::vlog(2, format!("[*] TLS connect failed on {ip}:{port}: {e}"));
+            return None;
+        }
+        Err(_) => {
+            crate::output::vlog(2, format!("[*] TLS connect timed out on {ip}:{port}"));
+            return None;
+        }
+    };
+
+    let tls = match tokio::time::timeout(
         Duration::from_millis(timeout_ms * 2),
         connector().connect(server_name(host, ip), tcp),
     )
     .await
-    .ok()?
-    .ok()?;
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            crate::output::vlog(2, format!("[*] TLS handshake failed on {ip}:{port}: {e}"));
+            return None;
+        }
+        Err(_) => {
+            crate::output::vlog(2, format!("[*] TLS handshake timed out on {ip}:{port}"));
+            return None;
+        }
+    };
 
     let (_, conn) = tls.get_ref();
     let meta = TlsMeta {
-        version: conn.protocol_version().map(|v| format!("{v:?}")).unwrap_or_else(|| "?".into()),
-        cipher: conn.negotiated_cipher_suite().map(|c| format!("{:?}", c.suite())).unwrap_or_else(|| "?".into()),
-        alpn: conn.alpn_protocol().map(|p| String::from_utf8_lossy(p).to_string()),
+        version: conn
+            .protocol_version()
+            .map(|v| format!("{v:?}"))
+            .unwrap_or_else(|| "?".into()),
+        cipher: conn
+            .negotiated_cipher_suite()
+            .map(|c| format!("{:?}", c.suite()))
+            .unwrap_or_else(|| "?".into()),
+        alpn: conn
+            .alpn_protocol()
+            .map(|p| String::from_utf8_lossy(p).to_string()),
     };
     let certs = conn.peer_certificates()?;
     let leaf = certs.first()?;
@@ -156,6 +192,22 @@ fn parse_cert(der_bytes: &[u8]) -> Option<CertInfo> {
                 .iter()
                 .filter_map(|name| match name {
                     GeneralName::DNSName(dns) => Some(dns.to_string()),
+                    GeneralName::IPAddress(ip_bytes) => match ip_bytes.len() {
+                        4 => Some(
+                            std::net::Ipv4Addr::new(
+                                ip_bytes[0],
+                                ip_bytes[1],
+                                ip_bytes[2],
+                                ip_bytes[3],
+                            )
+                            .to_string(),
+                        ),
+                        16 => {
+                            let arr: [u8; 16] = (*ip_bytes).try_into().ok()?;
+                            Some(std::net::Ipv6Addr::from(arr).to_string())
+                        }
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .collect()
@@ -204,6 +256,19 @@ pub fn cert_lines(info: &CertInfo) -> Vec<String> {
         v.push(format!("SANs: {}", info.san.join(", ")));
     }
     v
+}
+
+///helper
+#[allow(dead_code)]
+pub fn meta_summary(meta: &TlsMeta) -> String {
+    let mut line = format!("TLS: {} / {}", meta.version, meta.cipher);
+    if let Some(alpn) = &meta.alpn {
+        line.push_str(&format!(" (ALPN: {alpn})"));
+    }
+    if meta.version.contains("TLSv1_0") || meta.version.contains("TLSv1_1") {
+        line.push_str(" [DEPRECATED]");
+    }
+    line
 }
 
 #[cfg(test)]
