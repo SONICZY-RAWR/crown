@@ -220,6 +220,7 @@ pub async fn detect(ip: IpAddr, host: &str, port: u16, tls: bool, timeout_ms: u6
     if let Some(g) = generator(&resp.body_text()) {
         out.push(format!("Generator: {g}"));
     }
+    out.extend(security_headers(&page));
     out
 }
 
