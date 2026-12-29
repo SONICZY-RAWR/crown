@@ -89,8 +89,14 @@ struct NvdCvssData {
 static CACHE: Mutex<Option<HashMap<String, Vec<CveHit>>>> = Mutex::new(None);
 static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 
+fn lock_unponion<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn api_key() -> Option<String> {
-    std::env::var("CROWN_NVD_API_KEY").ok().filter(|k| !k.is_empty())
+    std::env::var("CROWN_NVD_API_KEY")
+        .ok()
+        .filter(|k| !k.is_empty())
 }
 
 /// Best-effort "product version" keyword out of a raw (non-HTTP) banner, e.g.
@@ -101,14 +107,27 @@ pub fn extract_keyword(banner: &str) -> Option<String> {
     if b.starts_with("HTTP/") {
         return None;
     }
-    let b = b.strip_prefix("220 ").or_else(|| b.strip_prefix("220-")).unwrap_or(b);
-    let b = b.strip_prefix("SSH-2.0-").or_else(|| b.strip_prefix("SSH-1.99-")).unwrap_or(b);
+    let b = b
+        .strip_prefix("220 ")
+        .or_else(|| b.strip_prefix("220-"))
+        .unwrap_or(b);
+    let b = b
+        .strip_prefix("SSH-2.0-")
+        .or_else(|| b.strip_prefix("SSH-1.99-"))
+        .unwrap_or(b);
     let cleaned = b.replace(['(', ')', '[', ']'], " ");
     let cleaned = cleaned.trim();
     if cleaned.len() < 3 || !cleaned.chars().any(|c| c.is_ascii_digit()) {
         return None; // a version number is needed for the result to mean anything
     }
-    Some(cleaned.chars().take(80).collect::<String>().trim().to_string())
+    Some(
+        cleaned
+            .chars()
+            .take(80)
+            .collect::<String>()
+            .trim()
+            .to_string(),
+    )
 }
 
 /// cpe:/a:openbsd:openssh:9.6p1  ->  cpe:2.3:a:openbsd:openssh:9.6:p1:*:*:*:*:*:*
@@ -122,17 +141,28 @@ pub fn cpe23(cpe22: &str) -> Option<String> {
     let (part, vendor, product) = (parts[0], parts[1], parts[2]);
     let ver = parts[3];
     let (version, update) = match ver.rfind('p') {
-        Some(i) if i > 0 && i + 1 < ver.len()
-            && ver[..i].ends_with(|c: char| c.is_ascii_digit())
-            && ver[i + 1..].chars().all(|c| c.is_ascii_digit()) => (&ver[..i], &ver[i..]),
+        Some(i)
+            if i > 0
+                && i + 1 < ver.len()
+                && ver[..i].ends_with(|c: char| c.is_ascii_digit())
+                && ver[i + 1..].chars().all(|c| c.is_ascii_digit()) =>
+        {
+            (&ver[..i], &ver[i..])
+        }
         _ => (ver, "*"),
     };
-    Some(format!("cpe:2.3:{part}:{vendor}:{product}:{version}:{update}:*:*:*:*:*:*"))
+    Some(format!(
+        "cpe:2.3:{part}:{vendor}:{product}:{version}:{update}:*:*:*:*:*:*"
+    ))
 }
 
 fn throttle() {
-    let min_gap = if api_key().is_some() { Duration::from_millis(650) } else { Duration::from_millis(6500) };
-    let mut last = LAST_REQUEST.lock().unwrap();
+    let min_gap = if api_key().is_some() {
+        Duration::from_millis(650)
+    } else {
+        Duration::from_millis(6500)
+    };
+    let mut last = lock_unponion(&LAST_REQUEST);
     if let Some(prev) = *last {
         let elapsed = prev.elapsed();
         if elapsed < min_gap {
@@ -151,28 +181,54 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 fn parse_response(body: &str) -> Result<Vec<CveHit>, String> {
-    let parsed: NvdResponse = serde_json::from_str(body).map_err(|e| format!("unexpected NVD response: {e}"))?;
+    let parsed: NvdResponse =
+        serde_json::from_str(body).map_err(|e| format!("unexpected NVD response: {e}"))?;
     let mut hits: Vec<CveHit> = parsed
         .vulnerabilities
         .into_iter()
         .map(|w| w.cve)
         .map(|cve| {
-            let summary = cve.descriptions.iter().find(|d| d.lang == "en").map(|d| d.value.clone()).unwrap_or_default();
+            let summary = cve
+                .descriptions
+                .iter()
+                .find(|d| d.lang == "en")
+                .map(|d| d.value.clone())
+                .unwrap_or_default();
             let (score, severity) = cve
                 .metrics
                 .as_ref()
-                .and_then(|m| m.cvss_v31.as_ref().or(m.cvss_v40.as_ref()).or(m.cvss_v30.as_ref()).or(m.cvss_v2.as_ref()))
+                .and_then(|m| {
+                    m.cvss_v31
+                        .as_ref()
+                        .or(m.cvss_v40.as_ref())
+                        .or(m.cvss_v30.as_ref())
+                        .or(m.cvss_v2.as_ref())
+                })
                 .and_then(|v| v.first())
                 .map(|w| {
                     let score = w.cvss_data.base_score;
-                    let sev = w.cvss_data.base_severity.clone().unwrap_or_else(|| severity_from_score(score));
+                    let sev = w
+                        .cvss_data
+                        .base_severity
+                        .clone()
+                        .unwrap_or_else(|| severity_from_score(score));
                     (Some(score), sev)
                 })
                 .unwrap_or((None, "UNKNOWN".to_string()));
-            CveHit { id: cve.id, severity, score, summary: truncate(&summary, 160) }
+            CveHit {
+                id: cve.id,
+                severity,
+                score,
+                summary: truncate(&summary, 160),
+            }
         })
         .collect();
-    hits.sort_by(|a, b| b.score.unwrap_or(-1.0).partial_cmp(&a.score.unwrap_or(-1.0)).unwrap_or(std::cmp::Ordering::Equal));
+    hits.sort_by(|a, b| {
+        b.score
+            .unwrap_or(-1.0)
+            .partial_cmp(&a.score.unwrap_or(-1.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     hits.truncate(TOP_N);
     Ok(hits)
 }
@@ -189,24 +245,43 @@ fn severity_from_score(s: f32) -> String {
 }
 
 fn query_nvd_blocking(param: &str, value: &str) -> Result<Vec<CveHit>, String> {
-    throttle();
-    let mut req = ureq::get(NVD_ENDPOINT)
-        .timeout(Duration::from_secs(20))
-        .query(param, value)
-        .query("resultsPerPage", "50");
-    if let Some(key) = api_key() {
-        req = req.set("apiKey", &key);
-    }
-    match req.call() {
-        Ok(resp) => {
-            let body = resp.into_string().map_err(|e| format!("NVD read error: {e}"))?;
-            parse_response(&body)
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        throttle();
+        let mut req = ureq::get(NVD_ENDPOINT)
+            .timeout(Duration::from_secs(20))
+            .query(param, value)
+            .query("resultsPerPage", "50");
+        if let Some(key) = api_key() {
+            req = req.set("apiKey", &key);
         }
-        Err(ureq::Error::Status(code, _)) if code == 403 || code == 429 => {
-            Err(format!("NVD rate-limited the request (HTTP {code}) — set CROWN_NVD_API_KEY or slow down"))
+        match req.call() {
+            Ok(resp) => {
+                let body = resp
+                    .into_string()
+                    .map_err(|e| format!("NVD read error: {e}"))?;
+                return parse_response(&body);
+            }
+            Err(ureq::Error::Status(code, _)) if code == 403 || code == 429 => {
+                return Err(format!(
+                    "NVD rate-limited the request (HTTP {code}) — set CROWN_NVD_API_KEY or slow down"
+                ));
+            }
+            Err(ureq::Error::Status(code, _)) if (500..=599).contains(&code) && attempt == 0 => {
+                last_err = format!("NVD server error (HTTP {code})");
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            Err(e) => {
+                last_err = format!("NVD request failed: {e}");
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+            }
         }
-        Err(e) => Err(format!("NVD request failed: {e}")),
     }
+    Err(last_err)
 }
 
 /// Looks up CVEs for a service. Prefers the CPE; falls back to `keyword`.
@@ -229,7 +304,10 @@ pub async fn lookup(cpe22: Option<&str>, keyword: &str) -> Result<Vec<CveHit>, S
     let mut last_err = None;
     for (param, value) in queries {
         let key = format!("{param}={value}");
-        if let Some(hits) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
+        if let Some(hits) = lock_unponion(&CACHE)
+            .get_or_insert_with(HashMap::new)
+            .get(&key)
+        {
             if !hits.is_empty() {
                 return Ok(hits.clone());
             }
@@ -241,7 +319,9 @@ pub async fn lookup(cpe22: Option<&str>, keyword: &str) -> Result<Vec<CveHit>, S
             .map_err(|e| e.to_string())?;
         match res {
             Ok(hits) => {
-                CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, hits.clone());
+                lock_unponion(&CACHE)
+                    .get_or_insert_with(HashMap::new)
+                    .insert(key, hits.clone());
                 if !hits.is_empty() {
                     return Ok(hits);
                 }
@@ -259,12 +339,18 @@ pub async fn lookup(cpe22: Option<&str>, keyword: &str) -> Result<Vec<CveHit>, S
 pub fn format_lines(hits: &[CveHit]) -> Vec<String> {
     let mut out = Vec::new();
     for h in hits {
-        let score = h.score.map(|s| format!("{s:.1}")).unwrap_or_else(|| "?".into());
+        let score = h
+            .score
+            .map(|s| format!("{s:.1}"))
+            .unwrap_or_else(|| "?".into());
         out.push(format!("{} [{} {}] {}", h.id, h.severity, score, h.summary));
         out.push(format!("  https://nvd.nist.gov/vuln/detail/{}", h.id));
     }
     if !hits.is_empty() {
-        out.push("(leads only — NVD matching is fuzzy; verify manually. No exploit code included.)".to_string());
+        out.push(
+            "(leads only — NVD matching is fuzzy; verify manually. No exploit code included.)"
+                .to_string(),
+        );
     }
     out
 }
@@ -298,8 +384,14 @@ mod tests {
 
     #[test]
     fn keyword_extraction_ignores_http_and_versionless_text() {
-        assert_eq!(extract_keyword("220 (vsFTPd 2.3.4)").as_deref(), Some("vsFTPd 2.3.4"));
-        assert_eq!(extract_keyword("SSH-2.0-OpenSSH_7.4").as_deref(), Some("OpenSSH_7.4"));
+        assert_eq!(
+            extract_keyword("220 (vsFTPd 2.3.4)").as_deref(),
+            Some("vsFTPd 2.3.4")
+        );
+        assert_eq!(
+            extract_keyword("SSH-2.0-OpenSSH_7.4").as_deref(),
+            Some("OpenSSH_7.4")
+        );
         assert_eq!(extract_keyword("HTTP/1.0 200 OK"), None);
         assert_eq!(extract_keyword("ab"), None);
         assert_eq!(extract_keyword("Welcome to the server"), None);
