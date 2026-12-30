@@ -32,6 +32,12 @@ use tokio::time::timeout;
 /// Protocol-specific probe payload for well-known UDP ports.
 pub fn payload_for(port: u16) -> &'static [u8] {
     match port {
+                // mDNS: standard query for "." NS (same minimal wire format)
+        5353 => &[0x00, 0x00, 0x00, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 1],
+        // SIP OPTIONS ping
+        5060 => b"OPTIONS sip:nm SIP/2.0\r\nVia: SIP/2.0/UDP nm;branch=foo\r\nFrom: <sip:nm@nm>;tag=root\r\nTo: <sip:nm2@nm2>\r\nCall-ID: 50000\r\nCSeq: 42 OPTIONS\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n",
+        // Memcached UDP: frame header (req id 0, seq 0, total 1, reserved 0) + "version\r\n"
+        11211 => b"\x00\x00\x00\x00\x00\x01\x00\x00version\r\n",
         // DNS: standard query for "." NS
         53 => &[0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1],
         // NTP: client mode request
@@ -57,7 +63,9 @@ pub fn payload_for(port: u16) -> &'static [u8] {
 async fn probe(ip: IpAddr, port: u16, timeout_ms: u64, attempts: u8) -> PortRecord {
     let bind = if ip.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
     let unknown = PortRecord::new(port, Proto::Udp, PortState::OpenFiltered, "no-response");
-    let Ok(sock) = UdpSocket::bind(bind).await else { return unknown };
+    let Ok(sock) = UdpSocket::bind(bind).await else {
+        return unknown;
+    };
     if sock.connect(SocketAddr::new(ip, port)).await.is_err() {
         return unknown;
     }
@@ -76,14 +84,23 @@ async fn probe(ip: IpAddr, port: u16, timeout_ms: u64, attempts: u8) -> PortReco
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
                 return PortRecord::new(port, Proto::Udp, PortState::Closed, "port-unreach");
             }
-            Ok(Err(_)) => return PortRecord::new(port, Proto::Udp, PortState::Filtered, "icmp-error"),
+            Ok(Err(e)) => {
+                crate::output::vlog(2, format!("[*] UDP {ip}:{port} ICMP/socket error: {e}"));
+                return PortRecord::new(port, Proto::Udp, PortState::Filtered, "icmp-error");
+            }
             Err(_) => {} // silence: try again, then give up as open|filtered
         }
     }
     unknown
 }
 
-pub async fn scan_ports(ip: IpAddr, ports: &[u16], timeout_ms: u64, concurrency: usize, retries: u8) -> Vec<PortRecord> {
+pub async fn scan_ports(
+    ip: IpAddr,
+    ports: &[u16],
+    timeout_ms: u64,
+    concurrency: usize,
+    retries: u8,
+) -> Vec<PortRecord> {
     let conc = concurrency.clamp(1, 150);
     let attempts = retries.saturating_add(1);
     let mut recs: Vec<PortRecord> = stream::iter(ports.to_vec())
@@ -104,6 +121,13 @@ mod tests {
         let p = payload_for(161);
         assert_eq!(p[0], 0x30);
         assert_eq!(p[1] as usize, p.len() - 2);
+    }
+
+    #[test]
+    fn extra_udp_payloads_are_non_empty() {
+        assert!(!payload_for(5353).is_empty());
+        assert!(payload_for(5060).starts_with(b"OPTIONS sip:"));
+        assert!(payload_for(11211).ends_with(b"version\r\n"));
     }
 
     #[test]
