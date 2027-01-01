@@ -60,7 +60,7 @@ saved as text, JSON, or **nmap-compatible XML**.
 | **DNS recon** | A / AAAA / MX / NS / TXT / CNAME / PTR and a **real AXFR zone-transfer check** (uses the system resolver, so lab / `.htb` names work). |
 | **Passive subdomains** | Certificate Transparency logs via crt.sh. Sends **zero packets** to the target. |
 | **Web recon** | HTTP headers, technology fingerprinting, TLS certificate inspection and directory discovery with **soft-404 / wildcard detection**, all working over HTTPS. |
-| **Wordlists** | Built-in small path list, or switch to bigger lists with `-w1` / `-w2`. |
+| **Wordlists** |  `-w1` / `-w2`. |
 | **CVE lookup** | Live NVD query. With `-sV` it queries by **CPE** (exact product + version) instead of fuzzy text search. |
 | **Targets** | Hostnames, IPs, CIDR, `10.0.0.1-20` ranges, `-iL` input files, `--exclude` / `--excludefile`. |
 | **Output** | Terminal table, `-oN` text, `-oJ` JSON, `-oX` nmap-style XML, `-oA` all at once. |
@@ -328,7 +328,6 @@ from a quick sanity check to a deep, thorough sweep with a single flag.
 
 | Flag | Wordlist | Best for |
 |------|----------|----------|
-| *(none)* | Built-in short list | Quick checks, CTFs, fast recon |
 | `-w1`, `--worldlist1` | Common paths | Everyday scans |
 | `-w2`, `--worldlist2` | Big list | Deep, thorough discovery |
 
